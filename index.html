@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#142238">
+<title>Araba Yıkama</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: #0f1b2d; color: #f1f3f5; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; user-select: none; -webkit-user-select: none; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 14px; }
+  h1 { font-size: 30px; margin: 4px 0; }
+  .sub { color: #adb5bd; font-size: 17px; margin-bottom: 16px; }
+  .cars { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .car { padding: 8px; border-radius: 18px; background: #1c2a40; color: #f1f3f5; border: 3px solid transparent; cursor: pointer; transition: transform .15s, border-color .15s; font: inherit; }
+  .car.sel { border-color: #4dabf7; transform: scale(1.03); }
+  .car canvas { width: 100%; height: auto; display: block; }
+  .car div { font-size: 18px; font-weight: 700; margin-top: 4px; }
+  .label { font-size: 18px; font-weight: 700; margin-bottom: 10px; }
+  .colors { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
+  .sw { width: 46px; height: 46px; border-radius: 23px; border: 2px solid rgba(255,255,255,.4); cursor: pointer; }
+  .sw.sel { outline: 3px solid #4dabf7; outline-offset: 3px; }
+  .btn { font: inherit; font-size: 18px; font-weight: 700; padding: 12px 20px; border-radius: 14px; border: 1px solid rgba(255,255,255,.2); background: #1c2a40; color: #f1f3f5; cursor: pointer; }
+  .btn.primary { background: #1c7ed6; border: none; color: #fff; }
+  .big { font-size: 22px; padding: 16px 36px; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .steps { display: flex; gap: 6px; flex-wrap: wrap; }
+  .step { padding: 6px 11px; border-radius: 999px; font-size: 15px; font-weight: 700; border: 2px solid rgba(255,255,255,.2); color: #f1f3f5; }
+  .step.cur { border-color: #4dabf7; background: #1c2a40; }
+  .step.ok { color: #868e96; }
+  .hint { font-size: 19px; font-weight: 600; margin-bottom: 8px; min-height: 26px; }
+  .prog { height: 14px; border-radius: 7px; background: #1c2a40; overflow: hidden; margin-bottom: 12px; }
+  .prog div { height: 100%; width: 0; background: #4dabf7; transition: width .2s; }
+  #cv { width: 100%; height: auto; border-radius: 18px; touch-action: none; display: block; cursor: none; }
+  .done { margin-top: 14px; display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="select">
+    <h1>Araba Yıkama</h1>
+    <div class="sub">Bir araba ve renk seç, sonra yıkamaya başla.</div>
+    <div class="cars" id="cars"></div>
+    <div class="label">Renk</div>
+    <div class="colors" id="colors"></div>
+    <button class="btn primary big" id="start">Yıkamaya başla</button>
+  </div>
+  <div id="game" hidden>
+    <div class="bar">
+      <button class="btn" id="back">Araba seç</button>
+      <div class="steps" id="steps"></div>
+      <button class="btn" id="mute">Ses açık</button>
+    </div>
+    <div class="hint" id="hint"></div>
+    <div class="prog"><div id="progFill"></div></div>
+    <canvas id="cv" width="800" height="460"></canvas>
+    <div class="done" id="doneBtns" hidden>
+      <button class="btn primary" id="again">Tekrar yıka</button>
+      <button class="btn" id="other">Başka araba</button>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+"use strict";
+var W = 800, H = 460, BRUSH = 40;
+var COLORS = ["#E63946", "#1D7CF2", "#F4A300", "#2BB673", "#8E44AD", "#FF6FB5", "#F8F9FA", "#212529"];
+var CONFETTI = ["#E63946", "#1D7CF2", "#F4A300", "#2BB673", "#FF6FB5", "#00C2D1"];
+var STEPS = [
+  { name: "Köpük", hint: "Süngeri arabanın üstünde gezdir, çamurları köpükle!" },
+  { name: "Durulama", hint: "Hortumla köpükleri durula!" },
+  { name: "Kurulama", hint: "Havluyla su damlalarını kurula!" },
+  { name: "Cila", hint: "Cila makinesiyle arabayı parlat!" }
+];
+var BANNERS = ["Köpük tamam!", "Tertemiz duruladın!", "Kupkuru!", "Pırıl pırıl!"];
+
+function shade(hex, amt) {
+  var n = parseInt(hex.slice(1), 16);
+  function c(v) { return Math.max(0, Math.min(255, Math.round(v))); }
+  return "rgb(" + c(((n >> 16) & 255) + amt) + "," + c(((n >> 8) & 255) + amt) + "," + c((n & 255) + amt) + ")";
+}
+function rr(ctx, x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function star(ctx, x, y, r, rot) {
+  ctx.beginPath();
+  for (var i = 0; i < 10; i++) {
+    var a = rot + (i * Math.PI) / 5 - Math.PI / 2, rad = i % 2 === 0 ? r : r * 0.45;
+    if (i === 0) ctx.moveTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad); else ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
+  }
+  ctx.closePath();
+}
+
+var CARS = [
+  { id: "sedan", name: "Sedan",
+    body: function () { var p = new Path2D();
+      p.moveTo(115, 335); p.lineTo(115, 280); p.quadraticCurveTo(118, 245, 165, 240); p.lineTo(265, 235);
+      p.lineTo(335, 170); p.quadraticCurveTo(350, 155, 375, 155); p.lineTo(515, 155); p.quadraticCurveTo(540, 155, 556, 172);
+      p.lineTo(620, 236); p.lineTo(668, 244); p.quadraticCurveTo(705, 252, 705, 285); p.lineTo(705, 335); p.closePath(); return p; },
+    windows: function () { var p = new Path2D();
+      p.moveTo(350, 180); p.lineTo(430, 180); p.lineTo(430, 232); p.lineTo(295, 232); p.closePath();
+      p.moveTo(448, 180); p.lineTo(512, 180); p.quadraticCurveTo(528, 180, 538, 190); p.lineTo(585, 232); p.lineTo(448, 232); p.closePath(); return p; },
+    wheels: [[230, 338], [590, 338]], wr: 44, doors: [440], head: [688, 262], tail: [116, 262], extra: function () {} },
+  { id: "spor", name: "Spor Araba",
+    body: function () { var p = new Path2D();
+      p.moveTo(100, 335); p.lineTo(100, 295); p.quadraticCurveTo(105, 268, 150, 262); p.lineTo(300, 250);
+      p.quadraticCurveTo(360, 190, 440, 185); p.lineTo(500, 185); p.quadraticCurveTo(560, 188, 610, 240);
+      p.lineTo(690, 258); p.quadraticCurveTo(715, 266, 715, 300); p.lineTo(715, 335); p.closePath(); return p; },
+    windows: function () { var p = new Path2D();
+      p.moveTo(345, 245); p.quadraticCurveTo(385, 205, 440, 203); p.lineTo(455, 203); p.lineTo(455, 246); p.closePath();
+      p.moveTo(470, 203); p.lineTo(500, 203); p.quadraticCurveTo(545, 206, 585, 246); p.lineTo(470, 246); p.closePath(); return p; },
+    wheels: [[215, 338], [600, 338]], wr: 42, doors: [462], head: [696, 272], tail: [102, 282],
+    extra: function (ctx, color) {
+      ctx.fillStyle = shade(color, -60); rr(ctx, 100, 236, 70, 10, 4); ctx.fill();
+      ctx.fillRect(122, 244, 8, 18); ctx.fillRect(150, 244, 8, 16);
+      ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.fillRect(300, 288, 330, 6); } },
+  { id: "jip", name: "Jip",
+    body: function () { var p = new Path2D();
+      p.moveTo(110, 335); p.lineTo(110, 170); p.quadraticCurveTo(110, 140, 140, 140); p.lineTo(520, 140);
+      p.quadraticCurveTo(545, 140, 560, 160); p.lineTo(610, 225); p.lineTo(680, 235); p.quadraticCurveTo(710, 242, 710, 275);
+      p.lineTo(710, 335); p.closePath(); return p; },
+    windows: function () { var p = new Path2D();
+      p.moveTo(135, 160); p.lineTo(250, 160); p.lineTo(250, 225); p.lineTo(135, 225); p.closePath();
+      p.moveTo(265, 160); p.lineTo(400, 160); p.lineTo(400, 225); p.lineTo(265, 225); p.closePath();
+      p.moveTo(415, 160); p.lineTo(520, 160); p.lineTo(570, 225); p.lineTo(415, 225); p.closePath(); return p; },
+    wheels: [[230, 335], [590, 335]], wr: 50, doors: [258, 408], head: [692, 256], tail: [112, 200],
+    extra: function (ctx) {
+      ctx.fillStyle = "#343A40"; rr(ctx, 150, 124, 340, 8, 4); ctx.fill();
+      [170, 320, 470].forEach(function (x) { ctx.fillRect(x, 130, 6, 12); });
+      rr(ctx, 92, 230, 22, 60, 8); ctx.fill(); } },
+  { id: "kamyonet", name: "Kamyonet",
+    body: function () { var p = new Path2D();
+      p.moveTo(100, 335); p.lineTo(100, 235); p.lineTo(400, 235); p.lineTo(400, 160); p.quadraticCurveTo(400, 145, 420, 145);
+      p.lineTo(520, 145); p.quadraticCurveTo(540, 145, 552, 162); p.lineTo(600, 228); p.lineTo(680, 238);
+      p.quadraticCurveTo(712, 246, 712, 280); p.lineTo(712, 335); p.closePath(); return p; },
+    windows: function () { var p = new Path2D();
+      p.moveTo(418, 165); p.lineTo(515, 165); p.lineTo(565, 228); p.lineTo(418, 228); p.closePath(); return p; },
+    wheels: [[220, 335], [600, 335]], wr: 46, doors: [405], head: [694, 260], tail: [102, 250],
+    extra: function (ctx, color) {
+      ctx.strokeStyle = shade(color, -80); ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(108, 250); ctx.lineTo(392, 250); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(392, 238); ctx.lineTo(392, 330); ctx.stroke(); } }
+];
+
+var pathCache = {};
+function getPaths(car) {
+  if (pathCache[car.id]) return pathCache[car.id];
+  var body = car.body(), union = new Path2D();
+  union.addPath(body);
+  car.wheels.forEach(function (w) { union.moveTo(w[0] + car.wr, w[1]); union.arc(w[0], w[1], car.wr, 0, Math.PI * 2); });
+  return (pathCache[car.id] = { body: body, windows: car.windows(), union: union });
+}
+
+function drawCar(ctx, car, color, angle) {
+  var p = getPaths(car), light = color === "#F8F9FA";
+  var g = ctx.createLinearGradient(0, 140, 0, 340);
+  g.addColorStop(0, shade(color, light ? 0 : 60)); g.addColorStop(0.45, color); g.addColorStop(1, shade(color, -70));
+  ctx.fillStyle = g; ctx.fill(p.body);
+  ctx.save(); ctx.clip(p.body);
+  ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(80, 305, 660, 40);
+  ctx.fillStyle = "rgba(255,255,255,0.22)"; ctx.beginPath(); ctx.ellipse(410, 250, 300, 14, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = shade(color, -70); ctx.lineWidth = 2;
+  car.doors.forEach(function (x) {
+    ctx.beginPath(); ctx.moveTo(x, 140); ctx.lineTo(x, 325); ctx.stroke();
+    ctx.fillStyle = shade(color, -80); rr(ctx, x - 48, 255, 24, 6, 3); ctx.fill();
+  });
+  car.wheels.forEach(function (w) { ctx.fillStyle = "rgba(10,10,15,0.75)"; ctx.beginPath(); ctx.arc(w[0], w[1], car.wr + 7, 0, Math.PI * 2); ctx.fill(); });
+  ctx.restore();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = shade(color, -90); ctx.stroke(p.body);
+  car.extra(ctx, color);
+  var wg = ctx.createLinearGradient(0, 150, 0, 235);
+  wg.addColorStop(0, "#2B4C7E"); wg.addColorStop(1, "#9BD0FF");
+  ctx.fillStyle = wg; ctx.fill(p.windows);
+  ctx.save(); ctx.clip(p.windows); ctx.fillStyle = "rgba(255,255,255,0.35)";
+  ctx.beginPath(); ctx.moveTo(300, 250); ctx.lineTo(380, 130); ctx.lineTo(420, 130); ctx.lineTo(340, 250); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(470, 250); ctx.lineTo(530, 130); ctx.lineTo(548, 130); ctx.lineTo(488, 250); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = "#1B1F24"; ctx.lineWidth = 2; ctx.stroke(p.windows);
+  var hx = car.head[0], hy = car.head[1];
+  var glow = ctx.createRadialGradient(hx + 8, hy + 9, 2, hx + 8, hy + 9, 40);
+  glow.addColorStop(0, "rgba(255,240,150,0.7)"); glow.addColorStop(1, "rgba(255,240,150,0)");
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(hx + 8, hy + 9, 40, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#FFF3B0"; rr(ctx, hx, hy, 17, 18, 6); ctx.fill();
+  ctx.fillStyle = "#E03131"; rr(ctx, car.tail[0], car.tail[1], 12, 20, 4); ctx.fill();
+  ctx.fillStyle = "#2F343A"; rr(ctx, hx - 4, 316, 26, 16, 6); ctx.fill(); rr(ctx, car.tail[0] - 8, 316, 26, 16, 6); ctx.fill();
+  car.wheels.forEach(function (w) {
+    var cx = w[0], cy = w[1], wr = car.wr;
+    ctx.fillStyle = "#16191D"; ctx.beginPath(); ctx.arc(cx, cy, wr, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#2D333B"; ctx.beginPath(); ctx.arc(cx, cy, wr - 7, 0, Math.PI * 2); ctx.fill();
+    var rg = ctx.createRadialGradient(cx - 6, cy - 6, 2, cx, cy, wr * 0.58);
+    rg.addColorStop(0, "#F1F3F5"); rg.addColorStop(1, "#868E96");
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(cx, cy, wr * 0.58, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#495057"; ctx.lineWidth = 4;
+    for (var i = 0; i < 5; i++) {
+      var a = angle + (i * Math.PI * 2) / 5;
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * 6, cy + Math.sin(a) * 6);
+      ctx.lineTo(cx + Math.cos(a) * wr * 0.54, cy + Math.sin(a) * wr * 0.54); ctx.stroke();
+    }
+    ctx.fillStyle = "#343A40"; ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
+  });
+}
+
+function drawScene(ctx, t) {
+  var wall = ctx.createLinearGradient(0, 0, 0, 370);
+  wall.addColorStop(0, "#142238"); wall.addColorStop(1, "#2A4A70");
+  ctx.fillStyle = wall; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(255,255,255,0.05)"; ctx.lineWidth = 1;
+  for (var x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 90); ctx.lineTo(x, 370); ctx.stroke(); }
+  for (var y = 90; y < 370; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  [200, 400, 600].forEach(function (lx) {
+    var lg = ctx.createRadialGradient(lx, 80, 4, lx, 80, 150);
+    lg.addColorStop(0, "rgba(200,230,255,0.35)"); lg.addColorStop(1, "rgba(200,230,255,0)");
+    ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(lx, 80, 150, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#E7F5FF"; rr(ctx, lx - 40, 74, 80, 8, 4); ctx.fill();
+  });
+  ctx.fillStyle = "#0B1424"; rr(ctx, W / 2 - 160, 16, 320, 46, 12); ctx.fill();
+  ctx.strokeStyle = "rgba(77,171,247," + (0.75 + 0.25 * Math.sin(t / 20)) + ")"; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.fillStyle = "#A5D8FF"; ctx.font = "bold 24px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText("ARABA YIKAMA", W / 2, 40);
+  [8, W - 44].forEach(function (bx) {
+    ctx.save(); rr(ctx, bx, 100, 36, 260, 14); ctx.clip();
+    ctx.fillStyle = "#1C7ED6"; ctx.fillRect(bx, 100, 36, 260);
+    ctx.fillStyle = "rgba(255,255,255,0.35)";
+    for (var i = -1; i < 14; i++) {
+      var yy = 100 + ((i * 24 + t * 1.5) % 312);
+      ctx.beginPath(); ctx.moveTo(bx, yy); ctx.lineTo(bx + 36, yy - 14); ctx.lineTo(bx + 36, yy - 6); ctx.lineTo(bx, yy + 8); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+  });
+  var fl = ctx.createLinearGradient(0, 370, 0, H);
+  fl.addColorStop(0, "#46566A"); fl.addColorStop(1, "#242E3A");
+  ctx.fillStyle = fl; ctx.fillRect(0, 370, W, H - 370);
+  ctx.fillStyle = "#FFD43B"; for (var k = 0; k < 9; k++) ctx.fillRect(k * 95 + 10, 430, 55, 6);
+  ctx.fillStyle = "#1B222B"; rr(ctx, W / 2 - 60, 398, 120, 14, 4); ctx.fill();
+  ctx.strokeStyle = "#3A4656"; ctx.lineWidth = 2;
+  for (var gx = W / 2 - 52; gx < W / 2 + 60; gx += 12) { ctx.beginPath(); ctx.moveTo(gx, 400); ctx.lineTo(gx, 410); ctx.stroke(); }
+}
+
+// ---------- sound ----------
+var audio = null, muted = false;
+function ensureAudio() {
+  if (!audio) {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    var ctx = new AC(), master = ctx.createGain();
+    master.gain.value = muted ? 0 : 0.7; master.connect(ctx.destination);
+    var noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = noise.getChannelData(0);
+    for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    var wsrc = ctx.createBufferSource(); wsrc.buffer = noise; wsrc.loop = true;
+    var wf = ctx.createBiquadFilter(); wf.type = "bandpass"; wf.frequency.value = 2800; wf.Q.value = 0.6;
+    var water = ctx.createGain(); water.gain.value = 0;
+    wsrc.connect(wf); wf.connect(water); water.connect(master); wsrc.start();
+    var osc = ctx.createOscillator(); osc.type = "sawtooth"; osc.frequency.value = 95;
+    var lfo = ctx.createOscillator(); lfo.frequency.value = 9;
+    var lg = ctx.createGain(); lg.gain.value = 12; lfo.connect(lg); lg.connect(osc.frequency);
+    var pf = ctx.createBiquadFilter(); pf.type = "lowpass"; pf.frequency.value = 700;
+    var polish = ctx.createGain(); polish.gain.value = 0;
+    osc.connect(pf); pf.connect(polish); polish.connect(master); osc.start(); lfo.start();
+    audio = { ctx: ctx, master: master, noise: noise, water: water, polish: polish };
+  }
+  if (audio.ctx.state === "suspended") audio.ctx.resume();
+  return audio;
+}
+function burst(freq, to, dur, vol) {
+  if (!audio) return;
+  var now = audio.ctx.currentTime, src = audio.ctx.createBufferSource(); src.buffer = audio.noise;
+  var f = audio.ctx.createBiquadFilter(); f.type = "bandpass"; f.Q.value = 2;
+  f.frequency.setValueAtTime(freq, now); f.frequency.exponentialRampToValueAtTime(to, now + dur);
+  var gn = audio.ctx.createGain();
+  gn.gain.setValueAtTime(0.0001, now); gn.gain.exponentialRampToValueAtTime(vol, now + 0.02); gn.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  src.connect(f); f.connect(gn); gn.connect(audio.master); src.start(now, Math.random()); src.stop(now + dur + 0.05);
+}
+function tone(freq, delay, dur, type, vol) {
+  if (!audio) return;
+  var now = audio.ctx.currentTime + delay, o = audio.ctx.createOscillator(); o.type = type; o.frequency.setValueAtTime(freq, now);
+  var gn = audio.ctx.createGain();
+  gn.gain.setValueAtTime(0.0001, now); gn.gain.exponentialRampToValueAtTime(vol, now + 0.02); gn.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  o.connect(gn); gn.connect(audio.master); o.start(now); o.stop(now + dur + 0.05);
+}
+function engine() {
+  if (!audio) return;
+  var now = audio.ctx.currentTime, o = audio.ctx.createOscillator(); o.type = "sawtooth";
+  o.frequency.setValueAtTime(50, now); o.frequency.exponentialRampToValueAtTime(140, now + 0.8); o.frequency.exponentialRampToValueAtTime(60, now + 1.8);
+  var f = audio.ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 450;
+  var gn = audio.ctx.createGain();
+  gn.gain.setValueAtTime(0.0001, now); gn.gain.exponentialRampToValueAtTime(0.22, now + 0.15); gn.gain.exponentialRampToValueAtTime(0.0001, now + 1.9);
+  o.connect(f); f.connect(gn); gn.connect(audio.master); o.start(now); o.stop(now + 2);
+  tone(700, 1.7, 0.15, "square", 0.05); tone(560, 1.85, 0.2, "square", 0.05);
+}
+function click() { tone(880, 0, 0.08, "triangle", 0.15); }
+function ding() { tone(1047, 0, 0.3, "triangle", 0.2); tone(1319, 0.1, 0.3, "triangle", 0.2); tone(1568, 0.2, 0.45, "triangle", 0.2); }
+function fanfare() {
+  var notes = [523, 659, 784, 1047, 784, 1047, 1319];
+  notes.forEach(function (n, i) { tone(n, i * 0.13, i === notes.length - 1 ? 0.8 : 0.2, "square", 0.08); });
+  for (var i = 0; i < 8; i++) tone(2000 + Math.random() * 1500, 1 + i * 0.08, 0.15, "sine", 0.06);
+}
+
+// ---------- state ----------
+var selCar = 0, selColor = COLORS[0];
+var g = { car: 0, color: COLORS[0], stage: 0, offset: -950, vel: 0, cells: [], done: 0, particles: [], down: false, inside: false,
+  px: -100, py: -100, bounce: 0, bounceY: 0, banner: "", bannerT: -999, finishT: -1, t: 0, lastSfx: 0, leaving: "", active: false, progress: 0 };
+
+var $ = function (id) { return document.getElementById(id); };
+var cv = $("cv"), ctx = cv.getContext("2d");
+
+function updateUI() {
+  var st = g.stage, html = "";
+  STEPS.forEach(function (s, i) {
+    html += '<div class="step' + (i === st ? " cur" : "") + (i < st ? " ok" : "") + '">' + (i + 1) + ". " + s.name + (i < st ? " ✓" : "") + "</div>";
+  });
+  $("steps").innerHTML = html;
+  $("hint").textContent = st < 4 ? STEPS[st].hint : "Araba tertemiz oldu! Bir daha yıkamak ister misin?";
+  var overall = st >= 4 ? 1 : (st + g.progress) / 4;
+  $("progFill").style.width = Math.round(overall * 100) + "%";
+  $("doneBtns").hidden = st < 4;
+  cv.style.cursor = st < 4 ? "none" : "default";
+}
+
+function makeCells(car) {
+  var tmp = document.createElement("canvas").getContext("2d"), union = getPaths(car).union, cells = [];
+  for (var x = 95; x <= 720; x += 11) for (var y = 120; y <= 395; y += 11) {
+    if (tmp.isPointInPath(union, x, y)) cells.push({ x: x, y: y, state: 0, ox: (Math.random() - 0.5) * 6, oy: (Math.random() - 0.5) * 6,
+      r: 6 + Math.random() * 5, a: 0.55 + Math.random() * 0.35, drop: Math.random() < 0.45, seed: Math.random() * 100 });
+  }
+  return cells;
+}
+
+function showScreen(name) {
+  $("select").hidden = name !== "select";
+  $("game").hidden = name !== "game";
+  if (name === "select") drawPreviews();
+}
+
+function startGame(ci, col) {
+  g.car = ci; g.color = col; g.stage = 0; g.offset = -950; g.vel = 0; g.cells = makeCells(CARS[ci]); g.done = 0;
+  g.particles = []; g.finishT = -1; g.leaving = ""; g.bannerT = -999; g.active = true; g.progress = 0;
+  updateUI(); showScreen("game"); engine();
+}
+function leave(to) {
+  if (g.leaving) return;
+  ensureAudio(); click(); g.leaving = to; g.vel = 1; engine();
+}
+function celebrate() {
+  for (var i = 0; i < 180; i++) g.particles.push({ x: W / 2 + (Math.random() - 0.5) * 400, y: 100, vx: (Math.random() - 0.5) * 10, vy: -Math.random() * 8 - 2,
+    life: 0, max: 130 + Math.random() * 70, kind: 3, color: CONFETTI[i % CONFETTI.length], size: 5 + Math.random() * 6 });
+}
+
+function scrub(cx, cy) {
+  if (g.stage > 3 || Math.abs(g.offset) > 1 || g.leaving) return;
+  var x = cx - g.offset, y = cy - g.bounceY, st = g.stage, changed = false;
+  for (var i = 0; i < g.cells.length; i++) {
+    var c = g.cells[i];
+    if (c.state === st) { var dx = c.x - x, dy = c.y - y; if (dx * dx + dy * dy < BRUSH * BRUSH) { c.state = st + 1; g.done++; changed = true; } }
+  }
+  var now = performance.now();
+  if (st === 0) {
+    if (Math.random() < 0.8) g.particles.push({ x: cx, y: cy, vx: (Math.random() - 0.5) * 2.5, vy: -1 - Math.random() * 1.5, life: 0, max: 55, kind: 0, color: "#ffffff", size: 4 + Math.random() * 7 });
+    if (now - g.lastSfx > 110) { burst(1200, 400, 0.14, 0.35); g.lastSfx = now; }
+  } else if (st === 2) {
+    if (now - g.lastSfx > 170) { burst(500, 1800, 0.2, 0.3); g.lastSfx = now; }
+  } else if (st === 3 && Math.random() < 0.4) {
+    g.particles.push({ x: cx + (Math.random() - 0.5) * 60, y: cy + (Math.random() - 0.5) * 40, vx: 0, vy: -0.3, life: 0, max: 35, kind: 4, color: "#FFFFFF", size: 5 + Math.random() * 6 });
+  }
+  if (changed) g.bounce = Math.min(2.5, g.bounce + 0.4);
+  if (!changed || !g.cells.length) return;
+  var p = g.done / g.cells.length;
+  if (p >= 0.95) {
+    g.cells.forEach(function (c) { if (c.state === st) c.state = st + 1; });
+    g.done = 0; g.stage = st + 1; g.banner = BANNERS[st]; g.bannerT = g.t; g.progress = 0;
+    if (st + 1 === 4) { g.finishT = g.t; celebrate(); fanfare(); } else ding();
+  } else g.progress = p;
+  updateUI();
+}
+
+// ---------- loop ----------
+function frame() {
+  g.t++;
+  var t = g.t;
+  if (!g.active) {
+    if (audio) { audio.water.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.05); audio.polish.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.05); }
+    requestAnimationFrame(frame); return;
+  }
+  var car = CARS[g.car], paths = getPaths(car), st = g.stage, parked = Math.abs(g.offset) <= 1 && !g.leaving;
+  if (g.leaving) {
+    g.vel += 0.5; g.offset += g.vel;
+    if (g.offset > 1000) {
+      if (g.leaving === "again") startGame(g.car, g.color);
+      else { g.active = false; g.leaving = ""; showScreen("select"); }
+    }
+  } else if (g.offset < 0) { g.offset += (0 - g.offset) * 0.06; if (g.offset > -1) g.offset = 0; }
+  g.bounce *= 0.92;
+  g.bounceY = Math.sin(t * 0.9) * g.bounce + (!parked ? Math.sin(t * 0.6) * 1.2 : 0);
+  var spraying = st === 1 && g.down && g.inside && parked, polishing = st === 3 && g.down && g.inside && parked;
+  if (audio) {
+    audio.water.gain.setTargetAtTime(spraying ? 0.35 : 0, audio.ctx.currentTime, 0.05);
+    audio.polish.gain.setTargetAtTime(polishing ? 0.12 : 0, audio.ctx.currentTime, 0.05);
+  }
+  drawScene(ctx, t);
+  ctx.save(); ctx.translate(g.offset, g.bounceY);
+  ctx.fillStyle = "rgba(0,0,0,0.35)"; ctx.beginPath(); ctx.ellipse(410, 384 - g.bounceY, 320, 16, 0, 0, Math.PI * 2); ctx.fill();
+  drawCar(ctx, car, g.color, g.offset / car.wr);
+  ctx.save(); ctx.clip(paths.union);
+  for (var i = 0; i < g.cells.length; i++) {
+    var c = g.cells[i];
+    if (c.state === 0) {
+      ctx.fillStyle = "rgba(101,67,33," + c.a + ")"; ctx.beginPath(); ctx.arc(c.x + c.ox, c.y + c.oy, c.r, 0, Math.PI * 2); ctx.fill();
+      if (c.seed < 15) { ctx.fillStyle = "rgba(60,40,20,0.9)"; ctx.beginPath(); ctx.arc(c.x, c.y, 2.5, 0, Math.PI * 2); ctx.fill(); }
+    } else if (c.state === 1) {
+      var wob = Math.sin((t + c.seed * 10) / 14) * 0.9;
+      ctx.fillStyle = "#FFFFFF"; ctx.strokeStyle = "rgba(150,200,255,0.9)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(c.x + c.ox, c.y + c.oy + wob, c.r + 1.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (c.state === 2 && c.drop) {
+      var ddy = (((t * 0.15 + c.seed) % 8) / 8) * 3;
+      ctx.fillStyle = "rgba(60,150,255,0.85)"; ctx.beginPath(); ctx.arc(c.x + c.ox, c.y + c.oy + ddy, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.beginPath(); ctx.arc(c.x + c.ox - 1.3, c.y + c.oy + ddy - 1.3, 1.3, 0, Math.PI * 2); ctx.fill();
+    } else if (c.state === 3 && st === 3) {
+      ctx.fillStyle = "rgba(225,225,225,0.22)"; ctx.fillRect(c.x - 6, c.y - 6, 12, 12);
+    }
+  }
+  if (st === 4) {
+    var gx = ((t * 7) % 1500) - 300, sg = ctx.createLinearGradient(gx, 0, gx + 160, 0);
+    sg.addColorStop(0, "rgba(255,255,255,0)"); sg.addColorStop(0.5, "rgba(255,255,255,0.6)"); sg.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = sg; ctx.fillRect(0, 0, W, H);
+    if (t % 6 === 0 && g.cells.length) {
+      var rc = g.cells[Math.floor(Math.random() * g.cells.length)];
+      g.particles.push({ x: rc.x + g.offset, y: rc.y, vx: 0, vy: 0, life: 0, max: 40, kind: 4, color: "#FFFFFF", size: 6 + Math.random() * 7 });
+    }
+  }
+  ctx.restore(); ctx.restore();
+  if (spraying) for (var s = 0; s < 5; s++) g.particles.push({ x: g.px + 18, y: g.py - 12, vx: (Math.random() - 0.5) * 3.5, vy: 3 + Math.random() * 3,
+    life: 0, max: 30, kind: 1, color: Math.random() < 0.5 ? "#4DA6FF" : "#A5D8FF", size: 2 + Math.random() * 2.5 });
+  var alive = [];
+  g.particles.forEach(function (p) {
+    p.life++; p.x += p.vx; p.y += p.vy;
+    if (p.kind === 1 || p.kind === 3) p.vy += 0.2;
+    if (p.kind === 3) p.vx *= 0.99;
+    if (p.life < p.max && p.y < H + 20) alive.push(p);
+    ctx.globalAlpha = Math.max(0, 1 - p.life / p.max); ctx.fillStyle = p.color;
+    if (p.kind === 0) { ctx.strokeStyle = "rgba(140,190,255,0.9)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+    else if (p.kind === 3) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.life / 8); ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2); ctx.restore(); }
+    else if (p.kind === 4) { ctx.globalAlpha = 1; star(ctx, p.x, p.y, p.size * Math.sin((p.life / p.max) * Math.PI), p.life / 10); ctx.fill(); }
+    else { ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill(); }
+    ctx.globalAlpha = 1;
+  });
+  g.particles = alive.length > 500 ? alive.slice(alive.length - 500) : alive;
+
+  if (g.inside && st < 4 && parked) {
+    ctx.save(); ctx.translate(g.px, g.py);
+    ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4;
+    if (st === 0) {
+      ctx.rotate(Math.sin(t / 6) * (g.down ? 0.3 : 0.12));
+      var spg = ctx.createLinearGradient(0, -22, 0, 22); spg.addColorStop(0, "#FFE066"); spg.addColorStop(1, "#FAB005");
+      ctx.fillStyle = spg; rr(ctx, -36, -23, 72, 46, 13); ctx.fill();
+      ctx.shadowColor = "transparent"; ctx.fillStyle = "#E67700";
+      [[-20, -8], [2, 7], [20, -6], [-6, -13], [-22, 11], [16, 11], [6, -4]].forEach(function (h) { ctx.beginPath(); ctx.arc(h[0], h[1], 3.2, 0, Math.PI * 2); ctx.fill(); });
+    } else if (st === 1) {
+      ctx.strokeStyle = "#2F9E44"; ctx.lineWidth = 9; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(-10, -20); ctx.quadraticCurveTo(-45, -10, -60, 40); ctx.stroke();
+      ctx.fillStyle = "#37B24D"; rr(ctx, -14, -30, 36, 18, 7); ctx.fill();
+      ctx.fillStyle = "#ADB5BD"; rr(ctx, 16, -26, 14, 10, 3); ctx.fill();
+      ctx.fillStyle = "#F03E3E"; rr(ctx, -6, -14, 10, 18, 4); ctx.fill();
+    } else if (st === 2) {
+      ctx.rotate(Math.sin(t / 5) * (g.down ? 0.35 : 0.15));
+      ctx.fillStyle = "#FF8FC7"; rr(ctx, -38, -27, 76, 54, 9); ctx.fill();
+      ctx.shadowColor = "transparent"; ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.fillRect(-38, -10, 76, 6); ctx.fillRect(-38, 6, 76, 6);
+    } else {
+      ctx.fillStyle = "#FD7E14"; rr(ctx, -14, -58, 28, 40, 8); ctx.fill();
+      ctx.shadowColor = "transparent";
+      ctx.fillStyle = "#F1F3F5"; ctx.beginPath(); ctx.arc(0, 0, 28, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#CED4DA"; ctx.lineWidth = 3;
+      var spin = t * (g.down ? 0.6 : 0.1);
+      for (var q = 0; q < 6; q++) { var an = spin + (q * Math.PI) / 3; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(an) * 26, Math.sin(an) * 26); ctx.stroke(); }
+      ctx.fillStyle = "#495057"; ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+  var bt = t - g.bannerT;
+  if (bt < 80 && st < 4) {
+    var k = Math.min(1, bt / 12), scale = 1 + Math.sin(k * Math.PI) * 0.25;
+    ctx.save(); ctx.globalAlpha = bt > 60 ? (80 - bt) / 20 : 1;
+    ctx.translate(W / 2, 110); ctx.scale(scale * k, scale * k);
+    ctx.fillStyle = "rgba(255,255,255,0.95)"; rr(ctx, -150, -30, 300, 60, 20); ctx.fill();
+    ctx.fillStyle = "#1C7ED6"; ctx.font = "bold 30px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(g.banner, 0, 2); ctx.restore();
+  }
+  if (st === 4 && g.finishT >= 0) {
+    var ft = t - g.finishT;
+    ctx.save(); ctx.fillStyle = "rgba(255,255,255,0.93)"; rr(ctx, W / 2 - 200, 74, 400, 118, 24); ctx.fill();
+    ctx.fillStyle = "#1F2937"; ctx.font = "bold 32px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("Pırıl pırıl! Aferin!", W / 2, 162);
+    for (var j = 0; j < 3; j++) {
+      var lt = ft - 20 - j * 14; if (lt <= 0) continue;
+      var kk = Math.min(1, lt / 10), ss = 24 * (kk + Math.sin(kk * Math.PI) * 0.4);
+      ctx.fillStyle = "#FCC419"; ctx.strokeStyle = "#E67700"; ctx.lineWidth = 2;
+      star(ctx, W / 2 - 60 + j * 60, 112, ss, 0); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- input ----------
+function toCanvas(e) { var r = cv.getBoundingClientRect(); return { x: ((e.clientX - r.left) * W) / r.width, y: ((e.clientY - r.top) * H) / r.height }; }
+cv.addEventListener("pointerdown", function (e) {
+  e.preventDefault(); ensureAudio();
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  var p = toCanvas(e); g.px = p.x; g.py = p.y; g.down = true; g.inside = true; scrub(p.x, p.y);
+});
+cv.addEventListener("pointermove", function (e) { var p = toCanvas(e); g.px = p.x; g.py = p.y; g.inside = true; if (g.down) scrub(p.x, p.y); });
+function up(e) { g.down = false; if (e.pointerType !== "mouse") g.inside = false; }
+cv.addEventListener("pointerup", up);
+cv.addEventListener("pointercancel", up);
+cv.addEventListener("pointerleave", function () { g.inside = false; g.down = false; });
+document.addEventListener("touchmove", function (e) { if (e.target === cv) e.preventDefault(); }, { passive: false });
+
+// ---------- select screen ----------
+var previews = [];
+function drawPreviews() {
+  previews.forEach(function (pc, i) {
+    var c2 = pc.getContext("2d");
+    c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, pc.width, pc.height);
+    c2.setTransform(0.44, 0, 0, 0.44, -28, -42); drawCar(c2, CARS[i], selColor, 0); c2.setTransform(1, 0, 0, 1, 0, 0);
+  });
+}
+function renderSelect() {
+  var carsEl = $("cars"); carsEl.innerHTML = ""; previews = [];
+  CARS.forEach(function (car, i) {
+    var b = document.createElement("button"); b.className = "car" + (i === selCar ? " sel" : "");
+    var pc = document.createElement("canvas"); pc.width = 300; pc.height = 150; previews.push(pc);
+    var n = document.createElement("div"); n.textContent = car.name;
+    b.appendChild(pc); b.appendChild(n);
+    b.onclick = function () { ensureAudio(); click(); selCar = i; renderSelect(); };
+    carsEl.appendChild(b);
+  });
+  var colEl = $("colors"); colEl.innerHTML = "";
+  COLORS.forEach(function (c) {
+    var s = document.createElement("button"); s.className = "sw" + (c === selColor ? " sel" : ""); s.style.background = c; s.setAttribute("aria-label", c);
+    s.onclick = function () { ensureAudio(); click(); selColor = c; renderSelect(); };
+    colEl.appendChild(s);
+  });
+  drawPreviews();
+}
+$("start").onclick = function () { ensureAudio(); click(); startGame(selCar, selColor); };
+$("back").onclick = function () { leave("select"); };
+$("again").onclick = function () { leave("again"); };
+$("other").onclick = function () { leave("select"); };
+$("mute").onclick = function () {
+  ensureAudio(); muted = !muted;
+  $("mute").textContent = muted ? "Ses kapalı" : "Ses açık";
+  if (audio) audio.master.gain.setTargetAtTime(muted ? 0 : 0.7, audio.ctx.currentTime, 0.05);
+};
+
+renderSelect();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
